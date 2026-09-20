@@ -65,7 +65,16 @@ const check = (name, ok, detail = '') => {
         /\(d\.absAt \|\| 0\) > \(state\.me\.absAt \|\| 0\)/.test(store));
   // 送出中的量要記著，否則期間來的快照會用舊的伺服器數字把畫面往回拉
   check('flush 會記錄 inflight', /inflight = \{ n, fish, gold \};/.test(store));
-  check('flush 結束會清掉 inflight', /inflight = \{ n:0, fish:0, gold:0 \};[\s\S]{0,120}scheduleFlush/.test(store));
+  check('flush 結束會清掉 inflight',
+        /inflight = \{ n:0, fish:0, gold:0 \};[\s\S]{0,600}scheduleFlush/.test(store));
+  // ⚠️ 順序：saveInc() 存的是 inflightInc ＋ pendInc。先存再清的話，
+  // 寫入成功後那筆扣款又被存回待送匣，下次重整再扣一次 —— 金魚會變成負的。
+  check('先清掉送出中的扣款，再存待送匣',
+        /inflightInc = \{\};\s*\n\s*saveInc\(\);/.test(store)
+        && !/saveInc\(\);\s*\n\s*inflightInc = \{\};/.test(store));
+  // 舊版待送匣裡的扣款分不出乾淨與否，撈回來就是重複扣，一律丟掉
+  check('舊版的扣款紀錄會被丟掉',
+        /if \(o\.inc && o\.incV !== OUTBOX_INC_V\)/.test(store));
   check('快照會加回未寫出的量',
         /lifetime: \(d\.lifetime\|\|0\) \+ \(pend\.n\|\|0\)/.test(plan)
         && /pending: state\.pending, fish: pendFish/.test(store));
@@ -127,7 +136,7 @@ const check = (name, ok, detail = '') => {
   // 存快照不存累加 —— 送出失敗時那批會退回 pendInc，累加的話就變兩倍。
   check('待送匣的扣款存的是當下數字',
         /outboxWrite\(planOutboxInc\(outboxRead\(\), uid, inc\)\);/.test(store)
-        && /if \(Object\.keys\(clean\)\.length\) o\.inc = clean; else delete o\.inc;/.test(plan));
+        && /if \(Object\.keys\(clean\)\.length\) \{ o\.inc = clean; o\.incV = OUTBOX_INC_V; \}/.test(plan));
   check('待送量照對象分開記', /let pendBy = \{\};/.test(store));
   check('一次只送一個對象', /const target = pendPick\(\);/.test(store));
   check('結清用的是送出的那個對象',
@@ -442,7 +451,11 @@ check('待送匣：能讀舊格式', store.includes('if (!o.items && o.target)')
 
   // 缺前置的技能要補得回來
   check('有 repairSkills 修補既有壞資料', /export function repairSkills/.test(store));
-  check('載入後會呼叫 repairSkills', /repairStreak\(\);\s*\n\s*repairSkills\(\);/.test(store));
+  check('載入後會呼叫 repairSkills',
+        /repairStreak\(\);[\s\S]{0,80}repairSkills\(\);/.test(store));
+  // 貨幣變成負數的話，之後賺的每一條都會先去填洞，看起來像「壓了半天沒東西」
+  check('有 repairNegative 把負數拉回 0', /function repairNegative\(\)/.test(store)
+        && /repairStreak\(\);\s*\n\s*repairNegative\(\);/.test(store));
 }
 
 // 用 arrayUnion 寫出去的欄位，是「只增不減」的持有清單。

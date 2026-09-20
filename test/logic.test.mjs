@@ -1131,6 +1131,26 @@ S.state.me.skills = []; S.state.me.treasures = []; S.state.me.lifetime = 0;
     ok('★ 換帳號不沿用別人的待送匣',
        Object.keys(P.planOutboxInc(有點擊, '別人', { fish:-42 }).items).length === 0);
 
+    // 版本戳記：v0.15.3～0.15.4 寫的紀錄會重複扣，要分得出來才能丟掉
+    ok('★ 有扣款就蓋版本戳記',
+       P.planOutboxInc(null, 'me', { fish:-42 }).incV === P.OUTBOX_INC_V);
+    ok('★ 扣款清掉時戳記也要消失',
+       P.planOutboxInc(待送匣, 'me', {}).incV === undefined);
+    const 舊紀錄 = { uid:'me', items:{}, inc:{ goldfish:-6 } };   // 沒有 incV
+    ok('★ 認得出舊版的紀錄', 舊紀錄.incV !== P.OUTBOX_INC_V);
+  }
+
+  // ── 貨幣不該是負的（DEVLOG 第 32 條）──
+  {
+    ok('★ 負數會被算出要補多少',
+       P.planNegativeFix({ goldfish: -18 }).goldfish === 18);
+    ok('★ 正常的數字不動', Object.keys(P.planNegativeFix({ goldfish: 13 })).length === 0);
+    ok('剛好 0 不算負的', Object.keys(P.planNegativeFix({ fish: 0 })).length === 0);
+    ok('★ 好幾個欄位一起修',
+       JSON.stringify(P.planNegativeFix({ fish:-3, goldfish:-18, medals:2 }))
+       === JSON.stringify({ fish:3, goldfish:18 }));
+    ok('缺欄位不會壞', Object.keys(P.planNegativeFix({})).length === 0);
+
     // 重現那個危機：剛登入時本地只有 onSignedIn 寫的那三個欄位，
     // 這份「文件存在但幾乎是空的」快照如果被當真，會讀成什麼。
     const 剛登入的假文件 = { photo: 'x', lastSeen: 1, googleName: '甲烷' };

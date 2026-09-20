@@ -10,12 +10,13 @@ import {
   ACCESS, INVITE_CODE, DEFAULT_GRU_NAME, hatInfo, skinInfo, defaultSkin, clampQty, MAX_QTY,
   TREASURES, RARITY, treasureInfo, SKINS,
   SKILLS, AXES, SP_STEPS, MILESTONES, skillInfo, skillNeeds,
-} from './config.js?v=0.15.4';
+} from './config.js?v=0.15.5';
 import {
   planFlush, planSnapshot, pendingFor, isInc, isUnion, isNow,
   NO_NAME, realName, mergeOwned, mergeCounts, readHelped, absFingerprint,
-  pickMirror, srvAbsolutes, preferMirror, ABSOLUTE_FIELDS, ignoreSnapshot, looksComplete, planOutboxInc,
-} from './plan.js?v=0.15.4';
+  pickMirror, srvAbsolutes, preferMirror, ABSOLUTE_FIELDS, ignoreSnapshot, looksComplete, planOutboxInc, OUTBOX_INC_V,
+  planNegativeFix, NEGATIVE_GUARD,
+} from './plan.js?v=0.15.5';
 // 這幾個是純決策，定義在 plan.js；這裡轉出去讓呼叫端和測試照舊拿得到
 export { mergeOwned, mergeCounts, readHelped, pickMirror };
 
@@ -47,6 +48,19 @@ export const streakAlive = lastDay => { const g = dayDiff(lastDay, dayStr()); re
 // 不變量：lastDay 是今天，就代表今天玩過，連續天數不可能是 0。
 // 之前有個 bug 把 streak 寫成 0 而 lastDay 已經是今天，結果整天卡在 0 ——
 // 因為加一的邏輯只在「換日」時才跑。這裡把它補回來。
+// 貨幣變成負數一定是 bug。修好那個 bug 之後，已經變負的資料還是得拉回來，
+// 不然玩家之後賺的每一條都先去填洞。補回 0 就好 ——
+// 被多扣掉的部分我們沒有帳本可以查，不能假裝算得出來。
+function repairNegative() {
+  const fix = planNegativeFix(state.me, NEGATIVE_GUARD);
+  for (const [f, d] of Object.entries(fix)) {
+    console.warn(`POPGRU 修正負數：${f} ${state.me[f]} → 0（補 +${d}）`);
+    state.me[f] = 0;
+    queueInc(f, d);
+  }
+  if (Object.keys(fix).length) scheduleFlush();
+}
+
 function repairStreak() {
   if (state.me.lastDay === dayStr() && !state.me.streak) {
     state.me.streak = 1;
@@ -455,6 +469,7 @@ async function onSignedIn(user) {
       markAbs();                   // 剛採用的值不算「這台裝置改的」
       state.me.loaded = true;      // 有了這個，flush() 才會開始寫
       repairStreak();
+      repairNegative();
       repairSkills();
       checkAchievements();          // 上線當下大家會一次達成好幾個，呼叫端要合併通知
 
@@ -550,6 +565,13 @@ async function recoverOutbox(uid) {
   if (!o || o.uid !== uid) return;
   // 先把沒有對象的增減（買東西的扣款）接回來。
   // 這要在點擊那段之前做，而且不能被「沒有待送點擊就 return」擋掉。
+  // v0.15.3～0.15.4 的待送匣會把「已經送出去的扣款」也存起來，撈回來就是重複扣。
+  // 那些舊紀錄分不出哪筆是乾淨的，一律丟掉 —— 少扣一次頂多是白拿一件東西，
+  // 撈回來卻會讓金魚一路變成負的。有 incV 的才是新版寫的。
+  if (o.inc && o.incV !== OUTBOX_INC_V) {
+    console.warn('POPGRU 丟掉舊版待送匣裡的扣款紀錄（可能重複扣）：', JSON.stringify(o.inc));
+    delete o.inc; outboxWrite(o);
+  }
   for (const [f, v] of Object.entries(o.inc || {})) {
     if (v) { pendInc[f] = (pendInc[f] || 0) + v; console.log(`POPGRU 補回未送出的 ${f} ${v > 0 ? '+' : ''}${v}`); }
   }
@@ -905,8 +927,12 @@ export async function flush() {
   } finally {
     flushing = false;
     inflight = { n:0, fish:0, gold:0 };
-    saveInc();                  // 成功就剩下沒送的，失敗就是全部退回來的
+    // ⚠️ 順序不能反。saveInc() 存的是 inflightInc ＋ pendInc，
+    // 所以一定要先把「已經送出去的那批」清掉再存 ——
+    // 反過來的話，寫入成功後那筆扣款又被存回待送匣，而且沒人會去清它，
+    // 下次重整就再扣一次。重整幾次就扣幾次，金魚會一路變成負的。
     inflightInc = {};
+    saveInc();                  // 成功就剩下沒送的，失敗就是全部退回來的
     if (pendPick()) scheduleFlush();             // 還有別的對象在排隊
     if (state.pending || pendFish || pendGold) scheduleFlush();   // 期間又累積了就再送
   }

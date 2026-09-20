@@ -173,13 +173,26 @@ export const looksComplete = (d, keys) =>
  * 送出失敗時那批會退回 pendInc，之後又存一次 —— 如果這裡用累加，
  * 一次失敗就會讓扣款變成兩倍。存快照的話，重複幾次都一樣。
  */
+export const OUTBOX_INC_V = 2;   // 1 = v0.15.3～0.15.4 那批會重複扣的紀錄
+
 export function planOutboxInc(prev, uid, inc) {
   const o = (prev && prev.uid === uid) ? { ...prev } : { uid, items: {} };
   const clean = {};
   for (const [f, v] of Object.entries(inc || {})) if (v) clean[f] = v;
-  if (Object.keys(clean).length) o.inc = clean; else delete o.inc;
+  if (Object.keys(clean).length) { o.inc = clean; o.incV = OUTBOX_INC_V; }
+  else { delete o.inc; delete o.incV; }
   return o;
 }
+
+// 貨幣不該是負的。一旦變成負的，玩家之後賺到的都會先拿去填那個洞 ——
+// 畫面上看起來就是「我明明壓了半天，魚卻一條都沒增加」。
+// 回傳每個欄位要補多少才會回到 0。
+export const NEGATIVE_GUARD = ['fish', 'goldfish', 'medals'];
+export const planNegativeFix = (me, fields = NEGATIVE_GUARD) => {
+  const out = {};
+  for (const f of fields) { const v = Number((me || {})[f]) || 0; if (v < 0) out[f] = -v; }
+  return out;
+};
 
 export const NO_NAME = '無名氏';
 export const realName = v =>
