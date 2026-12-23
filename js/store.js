@@ -10,13 +10,13 @@ import {
   ACCESS, INVITE_CODE, DEFAULT_GRU_NAME, hatInfo, skinInfo, defaultSkin, clampQty, MAX_QTY,
   TREASURES, RARITY, treasureInfo, SKINS,
   SKILLS, AXES, SP_STEPS, MILESTONES, skillInfo, skillNeeds,
-} from './config.js?v=0.15.5';
+} from './config.js?v=0.15.6';
 import {
-  planFlush, planSnapshot, pendingFor, isInc, isUnion, isNow,
+  planFlush, planSnapshot, pendingFor, takeChunk, isInc, isUnion, isNow,
   NO_NAME, realName, mergeOwned, mergeCounts, readHelped, absFingerprint,
   pickMirror, srvAbsolutes, preferMirror, ABSOLUTE_FIELDS, ignoreSnapshot, looksComplete, planOutboxInc, OUTBOX_INC_V,
   planNegativeFix, NEGATIVE_GUARD,
-} from './plan.js?v=0.15.5';
+} from './plan.js?v=0.15.6';
 // 這幾個是純決策，定義在 plan.js；這裡轉出去讓呼叫端和測試照舊拿得到
 export { mergeOwned, mergeCounts, readHelped, pickMirror };
 
@@ -74,6 +74,8 @@ function repairStreak() {
 const listeners = {};
 export const on = (evt, fn) => ((listeners[evt] ||= new Set()).add(fn), () => listeners[evt].delete(fn));
 const emit = (evt, d) => listeners[evt]?.forEach(fn => { try { fn(d); } catch (e) { console.error(e); } });
+// 只給測試用：讓瀏覽器測試能觸發畫面上的事件（例如存檔失敗的紅色橫幅）
+export const _emitForTest = (evt, d) => emit(evt, d);
 
 /* ----------------------------------------------------------------- state -- */
 const blankMe = () => ({
@@ -873,15 +875,19 @@ export async function flush() {
   if (flushing) { scheduleFlush(); return; }
   clearTimeout(flushTimer);
   const target = pendPick();
-  const batch = target ? pendBy[target] : { n:0, fish:0, gold:0 };
-  const n = batch.n, fish = batch.fish, gold = batch.gold;
+  // 一批最多送 maxPerFlush 下，超過的留到下一輪（見 plan.js 的 takeChunk）
+  const { send, rest } = takeChunk(target ? pendBy[target] : null, TUNING.maxPerFlush);
+  const n = send.n, fish = send.fish, gold = send.gold;
   const inc = pendInc, uni = pendUnion, set = pendSet, magic = pendMagic;
   if (!n && !fish && !gold && !magic.n && !hasPend()) return;
 
   flushing = true;
   inflight = { n, fish, gold };                 // 送出期間先記著，快照才不會把畫面往回拉
   inflightInc = inc;                            // 扣款也一樣，不然畫面會先退錢再扣一次
-  if (target) delete pendBy[target];
+  if (target) {
+    delete pendBy[target];
+    if (rest) pendAdd(target, rest.n, rest.fish, rest.gold);   // 剩下的留著，下一輪再送
+  }
   syncPendTotals();
   pendInc = {}; pendUnion = {}; pendSet = {}; pendReconcile = false;
   pendMagic = { uid:null, n:0 };
@@ -916,7 +922,13 @@ export async function flush() {
       `  登入身分=${authUid}  我方 uid=${me.uid}  ${authUid === me.uid ? '(一致)' : '(不一致！)'}
 ` +
       `  等在待送匣的不會掉，但伺服器沒收到`);
-    if (failCount === 3) emit('writefail', { code: e && e.code, message: e && e.message });
+    // 診斷資訊直接帶到畫面上。朋友在手機上很難開主控台，
+    // 一張截圖就要能看出是哪一種失敗。
+    if (failCount === 3) emit('writefail', {
+      code: e && e.code, message: e && e.message,
+      n, toSelf: target === me.uid, uidOk: authUid === me.uid,
+      waiting: state.pending + n,
+    });
     if (target) pendAdd(target, n, fish, gold);   // 退回原本那個對象名下，不會跑到別人身上
     // 退回去也要用合併的方式，不能整包塞回去 —— 這段期間可能又累積了新的
     for (const [f, v] of Object.entries(inc)) queueInc(f, v);

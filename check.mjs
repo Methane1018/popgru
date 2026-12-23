@@ -326,6 +326,21 @@ check('待送匣：能讀舊格式', store.includes('if (!o.items && o.target)')
   check('抵銷後不留空欄位', /else delete user\[f\];/.test(plan));
 }
 
+// 一批的大小必須在規則上限之內，而且兩邊要從同一個數字推得出來。
+// 程式送超過規則允許的量 → permission-denied，而且待送匣撐過重整，永久卡死。
+{
+  const rules = readFileSync('firestore.rules', 'utf8');
+  const ruleMax = +(rules.match(/-\s*resource\.data\.get\(field, 0\)\s*<=\s*(\d+)/) || [])[1];
+  const perFlush = +(cfg.match(/maxPerFlush:\s*(\d+)/) || [])[1];
+  check('讀得到規則的單次上限', ruleMax > 0, String(ruleMax));
+  // 魔法手會在同一批再加最多 magicHandClicks 下到小圈子總數
+  const magic = +(cfg.match(/magicHandClicks:\s*(\d+)/) || [])[1] || 0;
+  check('單批上限＋魔法手 仍低於規則上限', perFlush + magic < ruleMax,
+        `${perFlush} + ${magic} vs 規則 ${ruleMax}`);
+  check('flush 有拆批', /takeChunk\(target \? pendBy\[target\] : null, TUNING\.maxPerFlush\)/.test(store));
+  check('拆剩的會留在待送', /if \(rest\) pendAdd\(target, rest\.n, rest\.fish, rest\.gold\)/.test(store));
+}
+
 // ⚠️ set(..., {merge:true}) 不會把點號當成欄位路徑（只有 update() 會）。
 // 寫 p['helped.' + uid] 會在伺服器上長出一個名字裡有點的頂層欄位，
 // 而 helped 那個 map 永遠是空的 —— 「幫過三個人」的成就因此永遠達不成。

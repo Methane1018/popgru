@@ -1,7 +1,7 @@
 // ============================================================================
 //  app.js —— 畫面與互動。所有資料都跟 store.js 要。
 // ============================================================================
-import * as S from './store.js?v=0.15.5';
+import * as S from './store.js?v=0.15.6';
 import {
   TUNING, ITEMS, MILESTONES, HATS, clampQty,
   ACCESS, DEFAULT_GRU_NAME, APP_VERSION, CHANGELOG,
@@ -9,7 +9,7 @@ import {
   TREASURES, RARITY, SOURCE_LABEL, EGG_TAG, tagOf, treasureHow,
   SKILLS, AXES, CROSS, SP_STEPS, skillNeeds,
   TREE_COLS, TREE_ROWS, SKILL_ROOT, treeEdges, treePos,
-} from './config.js?v=0.15.5';
+} from './config.js?v=0.15.6';
 
 console.log(`%cPOPGRU v${APP_VERSION}`, 'font-weight:bold');
 
@@ -1580,6 +1580,15 @@ S.on('live', ls => toast(`👀 ${ls.name} 剛剛也在壓`));
 S.on('writefail', e => {
   const bar = $('writefail');
   bar.textContent = `⚠️ 存檔失敗（${e.code || '未知錯誤'}）· 你壓的還在這台裝置上，但沒有存進伺服器`;
+  // 第二行是給開發者看的。朋友截圖回報時，這一行就能分辨是哪一種失敗：
+  // 這批多大、壓在誰家、登入身分有沒有對上、總共還有多少在等。
+  if (e.n !== undefined) {
+    const diag = document.createElement('div');
+    diag.className = 'writefail-diag';
+    diag.textContent = `診斷：這批 ${nf(e.n)} 下・${e.toSelf ? '自己家' : '幫別人'}・` +
+      `身分${e.uidOk ? '一致' : '不一致'}・待送共 ${nf(e.waiting)} 下・v${APP_VERSION}`;
+    bar.append(diag);
+  }
   bar.hidden = false;
 });
 // 單一寶物到手

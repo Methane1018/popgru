@@ -344,3 +344,24 @@ export function pickMirror(mir, srv, useMirror) {
   }
   return out;
 }
+
+/* -------------------------------------------------------------- 拆批送 -- */
+// 一批最多送幾下。
+//
+// 規則（firestore.rules 的 bumpOk）規定小圈子總數、朋友的格魯、足跡
+// **一次最多只能 +5000**。而 flush() 原本會把某個對象名下累積的全部下數
+// 一次送出 —— 只要曾經有一段時間存檔一直失敗、同一個對象累積超過 5000，
+// 之後每一批都會被規則擋成 permission-denied，而且因為待送匣撐過重整，
+// 重整也沒用。原本的原因修好了也出不來，等於永久卡死。
+//
+// 所以超過上限的部分留到下一輪。只有「下數」需要拆：
+// 魚和金魚只寫進自己的個人資料，那裡沒有上限，第一批就全部送出。
+export function takeChunk(batch, max) {
+  const cap = Math.max(1, Math.floor(max) || 1);
+  const b = batch || { n:0, fish:0, gold:0 };
+  if (b.n <= cap) return { send: { n:b.n, fish:b.fish, gold:b.gold }, rest: null };
+  return {
+    send: { n: cap,       fish: b.fish, gold: b.gold },
+    rest: { n: b.n - cap, fish: 0,      gold: 0 },
+  };
+}

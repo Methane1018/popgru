@@ -1448,5 +1448,47 @@ S.state.me.skills = []; S.state.me.treasures = []; S.state.me.lifetime = 0;
   ok('沒有待送就是伺服器的值', fishAt(918, P.pendingFor()) === 918);
 }
 
+/* ============ 一批超過規則上限就永遠卡死（v0.15.6） ============
+   朋友回報紅色橫幅：存檔失敗（permission-denied）。
+   規則規定小圈子總數／朋友的格魯／足跡一次最多 +5000，但 flush() 原本
+   會把某個對象累積的下數一次送完。只要存檔曾經連續失敗一陣子、累積超過
+   5000 下，之後每一批都會被擋，而且待送匣撐過重整 —— 永久卡死。       */
+{
+  const P = await import('../js/plan.js');
+  const RULE_MAX = 5000;                 // firestore.rules 的 bumpOk
+  const me = { uid:'me', name:'x', streak:0,bestStreak:0,lastDay:null,todayCount:0,
+    helpToday:0,helpDay:null,freezes:0,double:0,magicDay:null,goldTick:0,magicHand:null,
+    skills:[],treasures:[] };
+
+  ok('★ 程式的單批上限低於規則上限', TUNING.maxPerFlush < RULE_MAX, String(TUNING.maxPerFlush));
+
+  const small = P.takeChunk({ n:300, fish:310, gold:1 }, TUNING.maxPerFlush);
+  ok('沒超過就一次送完', small.send.n === 300 && small.rest === null);
+
+  const big = P.takeChunk({ n:8000, fish:9000, gold:20 }, TUNING.maxPerFlush);
+  ok('★ 超過就拆', big.send.n === TUNING.maxPerFlush && big.rest?.n === 8000 - TUNING.maxPerFlush,
+     JSON.stringify(big));
+  ok('★ 魚和金魚第一批就全部送（它們沒有上限）',
+     big.send.fish === 9000 && big.send.gold === 20 && big.rest?.fish === 0 && big.rest?.gold === 0);
+
+  // 把卡住的人的待送量一路送完：每一批都不能被規則擋，總數也不能少
+  for (const [label, target, magic] of [['自己家','me',{uid:null,n:0}],
+                                        ['幫別人','fr',{uid:null,n:0}],
+                                        ['自己家＋魔法手','me',{uid:'fr2',n:200}]]) {
+    let left = { n: 12345, fish: 13000, gold: 7 }, sentN = 0, sentFish = 0, worst = 0, rounds = 0;
+    while (left && rounds < 100) {
+      const { send, rest } = P.takeChunk(left, TUNING.maxPerFlush);
+      const plan = P.planFlush({ me, n:send.n, fish:send.fish, gold:send.gold,
+                                 target, magic: rounds === 0 ? magic : {uid:null,n:0}, now:1 });
+      worst = Math.max(worst, plan.global ? plan.global.squashes.__inc : 0,
+        ...plan.grus.filter(g => g.uid !== 'me').map(g => g.data.squashes.__inc),
+        ...plan.visits.map(v => v.data.count.__inc));
+      sentN += send.n; sentFish += send.fish; left = rest; rounds++;
+    }
+    ok(`★ ${label}：每一批都在規則上限內`, worst <= RULE_MAX, `最大 +${worst}`);
+    ok(`★ ${label}：一下都沒少`, sentN === 12345 && sentFish === 13000, `${sentN} / ${sentFish}`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
